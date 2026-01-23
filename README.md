@@ -6,12 +6,14 @@ Project Details
 - Name: Adhiraj Gupta
 - Matriculation Number: A0336871W
 - Github link: https://github.com/adhirajgupta/CVWO.git
+- Deployed on EC2 (frontend): http://3.21.232.212/
+- (backend for verification): http://3.21.232.212/health
 
 
 Overview
 --------
 - Full-stack forum prototype with a Go backend and a React + TypeScript (Vite) frontend.
-- Postgres runs in Docker for easy grading; app defaults assume localhost ports 8080 (API) and 5173 (web).
+- Postgres runs in Docker (convenience); app defaults assume localhost ports 8080 (API) and 5173 (web).
 - Repo layout: `backend/` (Go API + Postgres schema), `cvwo-web-forum/` (Vite SPA), `models.sql` and `seed.sql` for optional data loading.
 
 Prerequisites
@@ -21,7 +23,7 @@ Prerequisites
 - Node 20+ and npm (to run the frontend).
 - `psql` CLI if you want to apply schema/seed locally; otherwise the API bootstraps a basic `users` table automatically.
 
-Quickstart for Grading
+Quickstart
 ----------------------
 1) Start Postgres in Docker  
 ```sh
