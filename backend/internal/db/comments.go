@@ -107,5 +107,17 @@ func (s *Store) CreateComment(ctx context.Context, postID, userID, content strin
 		return Comment{}, fmt.Errorf("insert comment: %w", err)
 	}
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE posts
+		SET commentCount = commentCount + 1
+		WHERE postId = $1
+	`, postID); err != nil {
+		return Comment{}, fmt.Errorf("increment post comment count: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Comment{}, fmt.Errorf("commit comment transaction: %w", err)
+	}
+
 	return c, nil
 }
