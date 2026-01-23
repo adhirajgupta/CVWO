@@ -1,0 +1,83 @@
+CVWO Forum Application
+======================
+
+Project Details
+---------------
+- Name: Adhiraj Gupta
+- Matriculation Number: A0336871W
+- Github link: https://github.com/adhirajgupta/CVWO.git
+
+
+Overview
+--------
+- Full-stack forum prototype with a Go backend and a React + TypeScript (Vite) frontend.
+- Postgres runs in Docker for easy grading; app defaults assume localhost ports 8080 (API) and 5173 (web).
+- Repo layout: `backend/` (Go API + Postgres schema), `cvwo-web-forum/` (Vite SPA), `models.sql` and `seed.sql` for optional data loading.
+
+Prerequisites
+-------------
+- Docker + Docker Compose (for Postgres).
+- Go 1.21+ (to run the API directly).
+- Node 20+ and npm (to run the frontend).
+- `psql` CLI if you want to apply schema/seed locally; otherwise the API bootstraps a basic `users` table automatically.
+
+Quickstart for Grading
+----------------------
+1) Start Postgres in Docker  
+```sh
+cd backend
+docker compose up -d
+```
+- Uses `postgres:16` on `localhost:5432` with DB `cvwo-app`, user `cvwo_assignment`, password `cvwo`. Data persists in the `pgdata` volume (`docker compose down -v` resets it).
+
+2) Configure environment  
+The provided `backend/.env` already matches the Docker defaults. Key vars:  
+- `PORT` (default 8080)  
+- Either `DATABASE_URL` or `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD`  
+- `FRONTEND_ORIGIN` (default `http://localhost:5173`)
+
+3) Apply schema and optional seed data (recommended for UI testing)  
+```sh
+# in repo root or backend/
+psql -h localhost -U cvwo_assignment -d cvwo-app -f backend/models.sql
+psql -h localhost -U cvwo_assignment -d cvwo-app -f backend/seed.sql   # optional sample data
+```
+- If you skip this, the Go server still creates a minimal `users` table at startup.
+
+4) Run the backend API  
+```sh
+cd backend
+go run ./cmd/server
+# API will listen on http://localhost:8080/ (health check at /healthz)
+```
+
+5) Run the frontend  
+```sh
+cd cvwo-web-forum
+npm install
+VITE_API_BASE_URL=http://localhost:8080 npm run dev -- --host --port 5173
+```
+- Visit http://localhost:5173. The app falls back to `http://localhost:8080` if `VITE_API_BASE_URL` is unset.
+
+6) Stop services when done  
+```sh
+cd backend
+docker compose down    # or `down -v` to drop data
+```
+
+Notes for Graders
+-----------------
+- Backend entrypoint: `backend/cmd/server/main.go`; basic routes include `/` and `/healthz`. CORS/frontend origin is read from `FRONTEND_ORIGIN`.
+- Frontend entrypoint: `cvwo-web-forum/src/main.tsx`; API client base URL in `src/api/client.ts`.
+- If ports clash, adjust `PORT` and `FRONTEND_ORIGIN` in `backend/.env` and pass `VITE_API_BASE_URL` to the frontend.
+
+
+AI Usage Declaration
+--------------------
+- Code cleanup: used AI tools to remove debugging statements (e.g., `console.log`), normalize formatting, and reorganize React components (grouped props neatly, co-located `useState` hooks, clustered helper functions).
+- Documentation support: used AI to draft and refine this README for clarity, structure, and presentation.
+- Learning and research: used AI as a research aid for common Go best practices; created a personal cheat sheet covering Go syntax (variables, functions, language patterns).
+- User story drafting: brainstormed in OneNote, then used AI to convert notes into structured text; manually edited/refined in Microsoft Word for the final user stories.
+- Schema design (non-AI): used Eraser.io to visualize the PostgreSQL schema. 
+- Debugging workflow: relied on logging to trace data flow and render counts; after debugging, used AI to strip logging and clean the codebase.
+
