@@ -1,125 +1,278 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Masonry from 'react-masonry-css'
-import {
-  Box,
-  Card,
-  CardContent,
-  Container,
-  Grid,
-  InputAdornment,
-  Stack,
-  SvgIcon,
-  TextField,
-  Typography,
-} from '@mui/material'
-import { useMemo } from 'react'
+import { Box, Container, Stack, Typography,TextField } from '@mui/material'
+import Modal from '@mui/material/Modal'
+import Button from '@mui/material/Button'
+import DialogActions from '@mui/material/DialogActions'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import TopicCard from '../components/Card'
-import { topics as topicData } from '../data/mockForum'
-
-type NewsItem = { id: number; title: string; date: string }
-type SolvedItem = { id: number; title: string; replies: number; timeAgo: string }
-
-const SearchGlyph = (props: any) => (
-  <SvgIcon {...props}>
-    <path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-1.06 1.06l.27.28v.79l4.25 4.25 1.06-1.06L15.5 14zm-6 0A4.5 4.5 0 1 1 14 9.5 4.505 4.505 0 0 1 9.5 14z" />
-  </SvgIcon>
-)
+import { login, hasSeenWelcome, markWelcomeSeen } from '../api/auth'
+import { fetchTopics, type Topic } from '../api/forum'
+import { AUTH_EVENT } from '../utils/events'
+import { useAuth } from '../context/AuthContext'
+import { MotionBox } from '../components/motion'
+import HomeHero from '../components/HomeHero'
 
 const TopicScreen = () => {
   const navigate = useNavigate()
-  const topics = useMemo(() => topicData, [])
+  const { user, setUser } = useAuth()
+  const [topics, setTopics] = useState<Topic[]>([])
+  const [loadingTopics, setLoadingTopics] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMore, setHasMore] = useState(true)
+  const offsetRef = useRef(0)
+  const fetchingRef = useRef(false)
+  const loadingTopicsRef = useRef(false)
+  const loadingMoreRef = useRef(false)
+  const hasMoreRef = useRef(true)
+  const limit = 30
+  const [showWelcome, setShowWelcome] = useState(false)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const news: NewsItem[] = useMemo(
-    () => [
-      { id: 1, title: 'Version 2.4 shipped with faster search.', date: 'Jan 10' },
-      { id: 2, title: 'Mobile app beta invites now open.', date: 'Jan 7' },
-      { id: 3, title: 'Join our design AMA next week.', date: 'Jan 5' },
-    ],
-    [],
+  const renderCount = useRef(0)
+  renderCount.current += 1
+  if (import.meta.env.DEV) {
+    console.log(`[TopicScreen] render #${renderCount.current}`)
+  }
+
+  useEffect(() => {
+    const hasSeen = hasSeenWelcome()
+    if (!hasSeen && !user) {
+      setShowWelcome(true)
+    }
+  }, [user])
+
+  const loadTopics = useCallback(
+    async (isInitial = false) => {
+      if (
+        fetchingRef.current ||
+        loadingTopicsRef.current ||
+        loadingMoreRef.current ||
+        (!isInitial && !hasMoreRef.current)
+      ) {
+        return
+      }
+      fetchingRef.current = true
+      if (isInitial) {
+        setLoadingTopics(true)
+        loadingTopicsRef.current = true
+        offsetRef.current = 0
+      } else {
+        setLoadingMore(true)
+        loadingMoreRef.current = true
+      }
+      try {
+        const data = await fetchTopics({ limit, offset: offsetRef.current })
+        console.log('[TopicScreen] fetched topics', {
+          count: data.length,
+          sample: data.slice(0, 3).map((t) => ({ id: t.id, name: t.name, postsCount: t.postsCount })),
+        })
+        const safe = Array.isArray(data) ? data : []
+        setTopics((prev) => {
+          const merged = offsetRef.current === 0 ? safe : [...prev, ...safe]
+          const seen = new Set<string>()
+          return merged.filter((t) => {
+            if (seen.has(t.id)) return false
+            seen.add(t.id)
+            return true
+          })
+        })
+        offsetRef.current += safe.length
+        const nextHasMore = safe.length === limit
+        hasMoreRef.current = nextHasMore
+        setHasMore(nextHasMore)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load topics')
+      } finally {
+        setLoadingTopics(false)
+        loadingTopicsRef.current = false
+        setLoadingMore(false)
+        loadingMoreRef.current = false
+        fetchingRef.current = false
+      }
+    },
+    [limit],
   )
 
-  const recentlySolved: SolvedItem[] = useMemo(
-    () => [
-      { id: 1, title: 'Fixing webhook signature errors', replies: 12, timeAgo: '2h ago' },
-      { id: 2, title: 'Best way to handle dark mode toggles', replies: 8, timeAgo: '6h ago' },
-      { id: 3, title: 'Optimizing image delivery', replies: 15, timeAgo: '1d ago' },
-    ],
-    [],
-  )
+  useEffect(() => {
+
+    offsetRef.current = 0
+    hasMoreRef.current = true
+    setHasMore(true)
+    setTopics([])
+    loadTopics(true)
+
+  }, [user])
+
+  const loadMoreRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const node = loadMoreRef.current
+    if (!node) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (
+          !entry.isIntersecting ||
+          !hasMoreRef.current ||
+          fetchingRef.current ||
+          loadingTopicsRef.current ||
+          loadingMoreRef.current
+        ) {
+          return
+        }
+        observer.unobserve(entry.target)
+        void loadTopics(false).finally(() => {
+          observer.observe(entry.target)
+        })
+      },
+      { rootMargin: '200px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [loadTopics])
+
+  useEffect(() => {
+    const openAuth = () => {
+      setShowWelcome(true)
+      setError(null)
+    }
+    window.addEventListener(AUTH_EVENT, openAuth)
+    return () => window.removeEventListener(AUTH_EVENT, openAuth)
+  }, [])
+
+  const handleDismissWelcome = () => {
+    markWelcomeSeen()
+    setShowWelcome(false)
+    setUsername('')
+    setPassword('')
+    setError(null)
+  }
+
+  const handleLogin = async () => {
+    if (!username || !password) {
+      setError('Please enter a username and password.')
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      const authed = await login(username, password)
+      setUser(authed)
+      setShowWelcome(false)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Login failed'
+      setError(message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const formatPosts = (count: number) => `${count.toLocaleString()} posts`
 
   return (
     <Box sx={{ bgcolor: '#f7f7f8' }}>
-      <Box
-        component="section"
-        sx={{
-          bgcolor: '#0f0f10',
-          color: 'white',
-          py: { xs: 6, md: 8 },
-          borderBottom: '1px solid rgba(255,255,255,0.08)',
-        }}
+      <HomeHero heroImageUrl="/src/assets/cbw-hero.png" />
+      {
+        console.log('[TopicScreen] topics count:', topics)
+      }
+      <Container sx={{ py: { xs: 6, md: 8 } }} >
+        <Stack spacing={3}>
+          <Typography variant="h5" fontWeight={800}>
+            Browse By Topic
+          </Typography>
+          <Masonry
+            breakpointCols={{ default: 3, 900: 1 }}
+            className="masonry-grid"
+            columnClassName="masonry-grid_column"
+          >
+            {loadingTopics && topics.length === 0 ? (
+              <Typography color="text.secondary">Loading topics...</Typography>
+            ) : null}
+            {!loadingTopics && topics.length === 0 ? (
+              <Typography color="text.secondary">No topics yet. Create one from the backend to get started.</Typography>
+            ) : null}
+            {topics.map((topic) => (
+              <TopicCard
+                key={topic.id}
+                title={topic.name}
+                description={topic.description || 'No description yet.'}
+                meta={formatPosts(topic.postsCount)}
+                creator={`By ${topic.authorName}`}
+                onClick={() => navigate(`/topics/${topic.id}`)}
+              />
+            ))}
+            {hasMore ? (
+              <Box ref={loadMoreRef} sx={{ py: 2, textAlign: 'center' }}>
+                {loadingMore ? <Typography color="text.secondary">Loading more...</Typography> : null}
+              </Box>
+            ) : null}
+          </Masonry>
+        </Stack>
+      </Container>
+
+      <Modal
+        open={showWelcome}
+        onClose={handleDismissWelcome}
+        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2 }}
       >
-        <Container maxWidth="lg">
-          <Stack spacing={3} sx={{ maxWidth: 760 }}>
-            <Typography variant="h3" fontWeight={800}>
-              Find Solutions
+        <MotionBox
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          sx={{
+            bgcolor: 'background.paper',
+            borderRadius: 2,
+            boxShadow: 24,
+            width: '100%',
+            maxWidth: 420,
+            p: 3,
+          }}
+        >
+          <Stack spacing={2.5}>
+            <Typography variant="h6" fontWeight={800} textAlign="center">
+              Welcome
             </Typography>
             <TextField
+              label="Username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
               fullWidth
-              placeholder="Search the community"
-              variant="outlined"
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchGlyph htmlColor="rgba(255,255,255,0.7)" />
-                  </InputAdornment>
-                ),
-              }}
-              sx={{
-                '& .MuiOutlinedInput-root': {
-                  bgcolor: 'rgba(255,255,255,0.06)',
-                  borderRadius: 2,
-                  color: 'white',
-                  '& fieldset': { borderColor: 'rgba(255,255,255,0.15)' },
-                  '&:hover fieldset': { borderColor: 'rgba(255,255,255,0.35)' },
-                },
-              }}
+              autoFocus
+              disabled={submitting}
             />
-          </Stack>
-        </Container>
-      </Box>
-
-      <Container sx={{ py: { xs: 6, md: 8 } }} backgroundColor="red" >
-        <Box container spacing={{ xs: 4, md: 6 }} >
-          <Grid item xs={12} md={8}>
-            <Stack spacing={3}>
-              <Typography variant="h5" fontWeight={800}>
-                Browse By Topic
+            <TextField
+              label="Password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              fullWidth
+              disabled={submitting}
+            />
+            {error ? (
+              <Typography color="error" variant="body2" textAlign="center">
+                {error}
               </Typography>
-              <Masonry
-              
-                breakpointCols={{ default: 3, 900: 1 }}
-                className="masonry-grid"
-                columnClassName="masonry-grid_column"
+            ) : null}
+            <DialogActions sx={{ p: 0, justifyContent: 'space-between' }}>
+              <Button onClick={handleDismissWelcome} sx={{ textTransform: 'none' }}>
+                Enter as guest
+              </Button>
+              <Button
+                variant="contained"
+                onClick={handleLogin}
+                sx={{ textTransform: 'none' }}
+                disabled={submitting}
               >
-                {topics.map((topic) => (
-                  <TopicCard
-                    key={topic.id}
-                    title={topic.title}
-                    description={topic.description}
-                    meta={formatPosts(topic.postsCount)}
-                    onClick={() => navigate(`/topics/${topic.id}`)}
-                  />
-                ))}
-              </Masonry>
-            </Stack>
-          </Grid>
-
-        
-        </Box>
-      </Container>
+                {submitting ? 'Signing in...' : 'Enter'}
+              </Button>
+            </DialogActions>
+          </Stack>
+        </MotionBox>
+      </Modal>
     </Box>
   )
 }

@@ -1,147 +1,148 @@
-import {
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Container,
-  Divider,
-  Stack,
-  TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from '@mui/material'
-import { useState } from 'react'
+import { Alert, Stack, Dialog, DialogTitle, DialogContent, DialogActions, CircularProgress, Button, Typography } from '@mui/material'
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import { createPost, fetchPost, updatePost } from '../api/forum'
+import { useAuth } from '../context/AuthContext'
+import BaseEditor from './BaseEditor'
 
 const EditorScreen = () => {
-  const [title, setTitle] = useState('')
-  const [content, setContent] = useState('')
-  const [imageUrl, setImageUrl] = useState('')
-  const [format, setFormat] = useState<string[]>([])
+  const { topicId } = useParams()
+  const { postId } = useParams()
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [initial, setInitial] = useState<{ title: string; content: string } | null>(null)
+  const [publishDialogOpen, setPublishDialogOpen] = useState(false)
+  const [publishStatus, setPublishStatus] = useState<'idle' | 'working' | 'success' | 'error'>('idle')
+  const [redirectTarget, setRedirectTarget] = useState<string | null>(null)
 
-  const appendText = (text: string) => {
-    setContent((prev) => `${prev}${prev.endsWith('\n') || prev === '' ? '' : ' '}${text}`)
-  }
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      if (!postId) return
+      setLoading(true)
+      try {
+        const post = await fetchPost(postId)
+        if (!active) return
+        setInitial({ title: post.heading, content: post.content })
+      } catch (err) {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Failed to load post')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    load()
+    return () => {
+      active = false
+    }
+  }, [postId])
 
-  const handleAddImage = () => {
-    if (!imageUrl.trim()) return
-    appendText(`![Image](${imageUrl.trim()})`)
-    setImageUrl('')
-  }
+  const doCreate = async (data: { title: string; content: string }, publish: boolean) => {
+    setError(null)
+    setSuccess(null)
+    if (!user) {
+      setError('Please sign in to create a post.')
+      setLoading(false)
+      return
+    }
+    if (!topicId) {
+      setError('Missing topic. Open this editor from a topic.')
+      return
+    }
+    if (!data.title.trim() || !data.content.trim()) {
+      setError('Title and content are required.')
+      return
+    }
+    setLoading(true)
+    try {
+      if (publish) {
+        setPublishDialogOpen(true)
+        setPublishStatus('working')
+      }
 
-  const handleFormat = (_: unknown, newFormats: string[]) => {
-    setFormat(newFormats)
-  }
+      const post = postId
+        ? await updatePost({
+          postId,
+          heading: data.title.trim(),
+          content: data.content.trim(),
+          publish,
+        })
+        : await createPost({
+          topicId,
+          userId: user.userId,
+          heading: data.title.trim(),
+          content: data.content.trim(),
+          publish,
+        })
 
-  const handleSaveDraft = () => {
-    console.log('Draft saved', { title, content })
+      if (publish) {
+        setPublishStatus('success')
+        setRedirectTarget(`/topics/${post.topicId}/posts/${post.id}`)
+      } else {
+        setSuccess('Draft saved.')
+        setTimeout(() => navigate('/drafts'), 800)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create post')
+      if (publish) setPublishStatus('error')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
-    <Container maxWidth="md" sx={{ py: { xs: 6, md: 8 } }}>
-      <Stack spacing={3}>
-        <Stack spacing={0.5}>
-          <Typography variant="h4" fontWeight={800}>
-            Write a Post
+    <>
+      <BaseEditor
+        titleLabel="Post title"
+        contentLabel="Content"
+        heading="Write a Post"
+        subheading="Draft with basic tools, highlights, and images."
+        primaryActionLabel="Save Draft"
+        secondaryActionLabel="Publish"
+        primaryLoading={loading}
+        initialValue={initial || undefined}
+        onPrimary={(data) => doCreate(data, false)}
+        onSecondary={(data) => doCreate(data, true)}
+        status={
+          <Stack spacing={1}>
+            {error ? <Alert severity="error">{error}</Alert> : null}
+            {success ? <Alert severity="success">{success}</Alert> : null}
+          </Stack>
+        }
+      />
+
+      <Dialog open={publishDialogOpen} onClose={publishStatus === 'working' ? undefined : () => setPublishDialogOpen(false)}>
+        <DialogTitle>{publishStatus === 'success' ? 'Post published' : 'Publishing post...'}</DialogTitle>
+        <DialogContent sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 300 }}>
+          {publishStatus === 'working' ? <CircularProgress size={20} /> : null}
+          <Typography>
+            {publishStatus === 'working'
+              ? 'Please wait while we publish your post.'
+              : publishStatus === 'success'
+                ? 'Your post is live.'
+                : 'Failed to publish.'}
           </Typography>
-          <Typography color="text.secondary">Draft with basic tools, highlights, and images.</Typography>
-        </Stack>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent>
-            <Stack spacing={3}>
-              <TextField
-                label="Title"
-                fullWidth
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Give your post a clear title"
-              />
-
-              <Stack spacing={1}>
-                <Typography variant="subtitle2" fontWeight={700}>
-                  Formatting
-                </Typography>
-                <ToggleButtonGroup value={format} onChange={handleFormat} size="small" sx={{ flexWrap: 'wrap' }}>
-                  <ToggleButton value="bold" onClick={() => appendText('**bold text**')}>
-                    Bold
-                  </ToggleButton>
-                  <ToggleButton value="italic" onClick={() => appendText('_italic text_')}>
-                    Italic
-                  </ToggleButton>
-                  <ToggleButton value="highlight" onClick={() => appendText('==highlighted text==')}>
-                    Highlight
-                  </ToggleButton>
-                  <ToggleButton value="list" onClick={() => appendText('- bullet item')}>
-                    Bullet
-                  </ToggleButton>
-                  <ToggleButton value="quote" onClick={() => appendText('> quoted text')}>
-                    Quote
-                  </ToggleButton>
-                </ToggleButtonGroup>
-              </Stack>
-
-              <Stack spacing={1}>
-                <Typography variant="subtitle2" fontWeight={700}>
-                  Add Image
-                </Typography>
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <TextField
-                    fullWidth
-                    placeholder="https://example.com/image.jpg"
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                  />
-                  <Button variant="contained" onClick={handleAddImage} sx={{ borderRadius: 2, minWidth: 160 }}>
-                    Insert Image
-                  </Button>
-                </Stack>
-              </Stack>
-
-              <TextField
-                label="Content"
-                multiline
-                minRows={10}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Write your post..."
-              />
-
-              <Stack direction="row" spacing={1.5}>
-                <Button variant="contained" onClick={handleSaveDraft} sx={{ borderRadius: 2 }}>
-                  Save Draft
-                </Button>
-                <Button variant="outlined" sx={{ borderRadius: 2 }}>
-                  Publish Placeholder
-                </Button>
-              </Stack>
-            </Stack>
-          </CardContent>
-        </Card>
-
-        <Card variant="outlined" sx={{ borderRadius: 2 }}>
-          <CardContent>
-            <Typography variant="h6" fontWeight={800} gutterBottom>
-              Preview
-            </Typography>
-            <Divider sx={{ mb: 2 }} />
-            <Stack spacing={1.5}>
-              <Typography variant="h5" fontWeight={800}>
-                {title || 'Untitled draft'}
-              </Typography>
-              <Typography color="text.secondary" sx={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
-                {content || 'Start typing to see a preview of your post.'}
-              </Typography>
-              {content.includes('![') && (
-                <Typography variant="caption" color="text.secondary">
-                  Images will appear here once uploaded.
-                </Typography>
-              )}
-            </Stack>
-          </CardContent>
-        </Card>
-      </Stack>
-    </Container>
+        </DialogContent>
+        {publishStatus !== 'working' ? (
+          <DialogActions>
+            <Button
+              variant="contained"
+              onClick={() => {
+                setPublishDialogOpen(false)
+                if (publishStatus === 'success' && redirectTarget) {
+                  navigate(redirectTarget, { replace: true })
+                }
+              }}
+            >
+              OK
+            </Button>
+          </DialogActions>
+        ) : null}
+      </Dialog>
+    </>
   )
 }
 

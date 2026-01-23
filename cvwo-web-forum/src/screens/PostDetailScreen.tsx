@@ -12,9 +12,12 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router'
-import { comments as commentSeed, posts } from '../data/mockForum'
+import { addComment, fetchComments, fetchPost, type Comment, type PostDetail } from '../api/forum'
+import { useAuth } from '../context/AuthContext'
+import { formatDate } from '../utils/date'
+import { marked } from 'marked'
 
 const EyeGlyph = (props: any) => (
   <SvgIcon {...props}>
@@ -34,16 +37,6 @@ const CommentGlyph = (props: any) => (
   </SvgIcon>
 )
 
-type CommentShape = {
-  id: string
-  postId: string
-  author: string
-  avatar: string
-  content: string
-  date: string
-  parentId?: string
-}
-
 const avatarPalette = ['#0f766e', '#f59e0b', '#b45309', '#0f172a', '#334155', '#f97316', '#6b7280']
 const pickColor = (seed: string) => {
   const safeSeed = seed && seed.length > 0 ? seed : 'X'
@@ -52,66 +45,150 @@ const pickColor = (seed: string) => {
 
 const PostDetailScreen = () => {
   const { postId } = useParams()
-  const post = useMemo(() => posts.find((p) => p.id === postId), [postId])
-
-  const [commentList, setCommentList] = useState<CommentShape[]>([])
+  const [post, setPost] = useState<PostDetail | null>(null)
+  const [commentList, setCommentList] = useState<Comment[]>([])
+  const [loadingComments, setLoadingComments] = useState(false)
+  const [hasMoreComments, setHasMoreComments] = useState(true)
+  const commentsOffset = useRef(0)
+  const commentsLimit = 30
   const [commentText, setCommentText] = useState('')
   const [replyTarget, setReplyTarget] = useState<string | null>(null)
   const [replyText, setReplyText] = useState('')
-  const [likes, setLikes] = useState(post?.likes ?? 0)
+  const [likes, setLikes] = useState(0)
   const [liked, setLiked] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const { user } = useAuth()
 
   useEffect(() => {
-    const initial = commentSeed
-      .filter((c) => c.postId === postId)
-      .map((c) => ({ ...c, avatar: c.avatar || c.author.slice(0, 2).toUpperCase() }))
-    setCommentList(initial)
-    setCommentText('')
-    setReplyText('')
-    setReplyTarget(null)
-    setLikes(post?.likes ?? 0)
-    setLiked(false)
-  }, [postId, post])
+    let active = true
+    const load = async () => {
+      if (!postId) return
+      setLoading(true)
+      try {
+        const p = await fetchPost(postId)
+        if (!active) return
+        setPost(p)
+        commentsOffset.current = 0
+        setCommentList([])
+        setHasMoreComments(true)
+        setError(null)
+        setLikes(p.likeCount)
+      } catch (err) {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Failed to load post')
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    load()
+    return () => {
+      active = false
+    }
+  }, [postId])
 
-  if (!post) {
+  const loadComments = useCallback(
+    async (isInitial = false) => {
+      if (!postId || loadingComments || (!isInitial && !hasMoreComments)) return
+      if (isInitial) {
+        commentsOffset.current = 0
+      }
+      setLoadingComments(true)
+      try {
+        const data = await fetchComments(postId, { limit: commentsLimit, offset: commentsOffset.current })
+        const safe = Array.isArray(data) ? data : []
+        setCommentList((prev) => (commentsOffset.current === 0 ? safe : [...prev, ...safe]))
+        commentsOffset.current += safe.length
+        setHasMoreComments(safe.length === commentsLimit)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load comments')
+      } finally {
+        setLoadingComments(false)
+      }
+    },
+    [hasMoreComments, loadingComments, postId],
+  )
+
+  useEffect(() => {
+    loadComments(true)
+  }, [loadComments])
+
+  const loadMoreRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const node = loadMoreRef.current
+    if (!node) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          loadComments(false)
+        }
+      },
+      { rootMargin: '200px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [loadComments])
+
+  const safeComments = useMemo(() => (Array.isArray(commentList) ? commentList : []), [commentList])
+  const topLevel = safeComments.filter((c) => !c.parentId)
+  const repliesByParent = safeComments.reduce<Record<string, Comment[]>>((acc, comment) => {
+    if (comment.parentId) {
+      acc[comment.parentId] = acc[comment.parentId] ? [...acc[comment.parentId], comment] : [comment]
+    }
+    return acc
+  }, {})
+  const createdDate = post ? formatDate(post.createdAt) : ''
+
+  if (loading) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Typography>Loading post...</Typography>
+      </Container>
+    )
+  }
+
+  if (!post || error) {
     return (
       <Container maxWidth="md" sx={{ py: 8 }}>
         <Typography variant="h5" fontWeight={700} gutterBottom>
           Post not found
         </Typography>
-        <Typography color="text.secondary">The post you are looking for does not exist.</Typography>
+        <Typography color="text.secondary">
+          {error ?? 'The post you are looking for does not exist.'}
+        </Typography>
       </Container>
     )
   }
 
   const handleAddComment = () => {
     if (!commentText.trim()) return
-    const newComment: CommentShape = {
-      id: `c-${Date.now()}`,
-      postId: post.id,
-      author: 'You',
-      avatar: 'YOU',
-      content: commentText.trim(),
-      date: 'Just now',
+    if (!user) {
+      setError('Please sign up or log in before commenting.')
+      return
     }
-    setCommentList((prev) => [...prev, newComment])
-    setCommentText('')
+    addComment(post.id, { user, content: commentText.trim() })
+      .then((c) => {
+        setCommentList((prev) => [...prev, c])
+        setCommentText('')
+        setError(null)
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to add comment'))
   }
 
   const handleAddReply = (parentId: string) => {
     if (!replyText.trim()) return
-    const newComment: CommentShape = {
-      id: `c-${Date.now()}`,
-      postId: post.id,
-      author: 'You',
-      avatar: 'YOU',
-      content: replyText.trim(),
-      date: 'Just now',
-      parentId,
+    if (!user) {
+      setError('Please sign up or log in before replying.')
+      return
     }
-    setCommentList((prev) => [...prev, newComment])
-    setReplyText('')
-    setReplyTarget(null)
+    addComment(post.id, { user, content: replyText.trim(), parentCommentId: parentId })
+      .then((c) => {
+        setCommentList((prev) => [...prev, c])
+        setReplyText('')
+        setReplyTarget(null)
+        setError(null)
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to add reply'))
   }
 
   const handleToggleLike = () => {
@@ -119,44 +196,46 @@ const PostDetailScreen = () => {
     setLikes((prev) => (liked ? prev - 1 : prev + 1))
   }
 
-  const topLevel = commentList.filter((c) => !c.parentId)
-  const repliesByParent = commentList.reduce<Record<string, CommentShape[]>>((acc, comment) => {
-    if (comment.parentId) {
-      acc[comment.parentId] = acc[comment.parentId] ? [...acc[comment.parentId], comment] : [comment]
-    }
-    return acc
-  }, {})
-
   return (
     <Container maxWidth="md" sx={{ py: { xs: 6, md: 8 } }}>
       <Stack spacing={3}>
         <Stack spacing={1}>
           <Typography variant="h4" fontWeight={800}>
-            {post.title}
+            {post.heading}
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
-            <Avatar sx={{ width: 38, height: 38, bgcolor: pickColor(post.authorAvatar), color: 'primary.contrastText' }}>
-              {post.authorAvatar}
+            <Avatar sx={{ width: 38, height: 38, bgcolor: pickColor(post.authorName), color: 'primary.contrastText' }}>
+              {post.authorName.slice(0, 2).toUpperCase()}
             </Avatar>
             <Box>
-              <Typography fontWeight={700}>{post.author}</Typography>
+              <Typography fontWeight={700}>{post.authorName}</Typography>
               <Typography color="text.secondary" variant="body2">
-                {post.date}
+                {createdDate}
               </Typography>
             </Box>
           </Stack>
           <Stack direction="row" spacing={1}>
-            <Chip icon={<EyeGlyph />} label={`${post.views.toLocaleString()} views`} />
-            <Chip icon={<CommentGlyph />} label={`${commentList.length} comments`} />
-            <Chip label={post.date} />
+            <Chip icon={<EyeGlyph />} label={`${likes} likes`} />
+            <Chip icon={<CommentGlyph />} label={`${safeComments.length} comments`} />
+            <Chip label={createdDate} />
           </Stack>
         </Stack>
 
         <Card variant="outlined" sx={{ borderRadius: 2 }}>
           <CardContent>
-            <Typography color="text.secondary" sx={{ whiteSpace: 'pre-line', lineHeight: 1.7 }}>
-              {post.content}
-            </Typography>
+            <Box
+              sx={{
+                color: 'text.secondary',
+                lineHeight: 1.7,
+                '& strong': { fontWeight: 700 },
+                '& em': { fontStyle: 'italic' },
+                '& p': { marginBottom: 1.25 },
+                '& img': { maxWidth: '100%', display: 'block', borderRadius: 2, my: 2 },
+              }}
+              dangerouslySetInnerHTML={{
+                __html: post.content.trim().length ? marked.parse(post.content) : '',
+              }}
+            />
           </CardContent>
         </Card>
 
@@ -170,7 +249,7 @@ const PostDetailScreen = () => {
             {likes} {likes === 1 ? 'Like' : 'Likes'}
           </Button>
           <Typography color="text.secondary">
-            {commentList.length} comments - {post.date}
+            {safeComments.length} comments - {createdDate}
           </Typography>
         </Stack>
 
@@ -179,6 +258,11 @@ const PostDetailScreen = () => {
             <Typography variant="h6" fontWeight={800} gutterBottom>
               Add a comment
             </Typography>
+            {error && (
+              <Typography color="error" variant="body2" sx={{ mb: 1 }}>
+                {error}
+              </Typography>
+            )}
             <Stack spacing={2}>
               <TextField
                 multiline
@@ -197,27 +281,27 @@ const PostDetailScreen = () => {
         <Card variant="outlined" sx={{ borderRadius: 2 }}>
           <CardContent>
             <Typography variant="h6" fontWeight={800} gutterBottom>
-              Comments ({commentList.length})
+              Comments ({safeComments.length})
             </Typography>
             <Stack spacing={3}>
               {topLevel.map((comment) => (
                 <Box key={comment.id}>
                   <Stack spacing={1}>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Avatar
-                        sx={{
-                          width: 34,
-                          height: 34,
-                          bgcolor: pickColor(comment.avatar),
-                          color: 'primary.contrastText',
-                        }}
-                      >
-                        {comment.avatar}
-                      </Avatar>
+                        <Avatar
+                          sx={{
+                            width: 34,
+                            height: 34,
+                            bgcolor: pickColor(comment.author),
+                            color: 'primary.contrastText',
+                          }}
+                        >
+                          {comment.author.slice(0, 2).toUpperCase()}
+                        </Avatar>
                       <Box>
                         <Typography fontWeight={700}>{comment.author}</Typography>
                         <Typography color="text.secondary" variant="body2">
-                          {comment.date}
+                          {formatDate(comment.createdAt)}
                         </Typography>
                       </Box>
                     </Stack>
@@ -268,16 +352,16 @@ const PostDetailScreen = () => {
                                 sx={{
                                   width: 30,
                                   height: 30,
-                                  bgcolor: pickColor(reply.avatar),
+                                  bgcolor: pickColor(reply.author),
                                   color: 'primary.contrastText',
                                 }}
                               >
-                                {reply.avatar}
+                                {reply.author.slice(0, 2).toUpperCase()}
                               </Avatar>
                               <Box>
                                 <Typography fontWeight={700}>{reply.author}</Typography>
                                 <Typography color="text.secondary" variant="body2">
-                                  {reply.date}
+                                  {formatDate(reply.createdAt)}
                                 </Typography>
                               </Box>
                             </Stack>
@@ -293,6 +377,11 @@ const PostDetailScreen = () => {
               {topLevel.length === 0 && (
                 <Typography color="text.secondary">No comments yet. Be the first to share your thoughts.</Typography>
               )}
+              {hasMoreComments ? (
+                <Box ref={loadMoreRef} sx={{ textAlign: 'center', py: 1 }}>
+                  {loadingComments ? <Typography color="text.secondary">Loading more comments...</Typography> : null}
+                </Box>
+              ) : null}
             </Stack>
           </CardContent>
         </Card>

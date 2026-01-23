@@ -1,0 +1,17 @@
+# Go build and cache artifacts
+bin/
+*.exe
+*.test
+*.out
+
+# Module/cache directories
+.cache/
+
+# Environment files
+.env
+
+# Editor/OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
