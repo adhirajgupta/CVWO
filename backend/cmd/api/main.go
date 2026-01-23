@@ -16,7 +16,10 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("config error: %v", err)
+	}
 
 	initCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	store, err := db.Connect(initCtx, cfg.DatabaseURL)
@@ -26,7 +29,15 @@ func main() {
 	}
 	defer store.Close()
 
-	handler := httpapi.NewHandler(store, cfg.FrontendOrigin)
+	handler := httpapi.NewHandler(store, cfg.AllowedOriginsRaw)
+
+	log.Printf("listening on port %d", cfg.Port)
+	if cfg.UseDatabaseURL {
+		log.Println("database: using DATABASE_URL env var (password redacted)")
+	} else {
+		log.Printf("database: host=%s port=%s name=%s user=%s sslmode=%s", cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBUser, cfg.DBSSLMode)
+	}
+	log.Printf("cors allowed origins: %s", cfg.AllowedOriginsRaw)
 
 	srv := &http.Server{
 		Addr:         cfg.HTTPAddr(),

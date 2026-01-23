@@ -16,6 +16,7 @@ func (h *Handler) withCORS(next http.Handler) http.Handler {
 
 		if h.allowAllOrigin {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Vary", "Origin")
 		} else if origin != "" {
 			if _, ok := h.allowedOrigins[origin]; ok {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
@@ -30,7 +31,7 @@ func (h *Handler) withCORS(next http.Handler) http.Handler {
 		}
 
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -44,7 +45,10 @@ func (h *Handler) withCORS(next http.Handler) http.Handler {
 func parseOrigins(raw string) originsConfig {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return originsConfig{allowed: map[string]struct{}{"http://localhost:5173": {}}}
+		return originsConfig{allowed: map[string]struct{}{
+			"http://localhost:5173": {},
+			"http://localhost:3000": {},
+		}}
 	}
 	if raw == "*" {
 		return originsConfig{allowAll: true}
@@ -60,6 +64,7 @@ func parseOrigins(raw string) originsConfig {
 	}
 	if len(out) == 0 {
 		out["http://localhost:5173"] = struct{}{}
+		out["http://localhost:3000"] = struct{}{}
 	}
 	return originsConfig{allowed: out}
 }

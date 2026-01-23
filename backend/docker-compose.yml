@@ -3,16 +3,48 @@ version: "3.9"
 services:
   db:
     image: postgres:16
-    container_name: cvwo
-    restart: always
+    container_name: cvwo-db
+    restart: unless-stopped
     environment:
       POSTGRES_DB: cvwo-app
       POSTGRES_USER: cvwo_assignment
       POSTGRES_PASSWORD: cvwo
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # No ports exposed → DB is private inside Docker network
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: cvwo-api
+    restart: unless-stopped
+    environment:
+      # Use service name "db" (NOT localhost)
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: cvwo-app
+      DB_USER: cvwo_assignment
+      DB_PASSWORD: cvwo
+      PORT: "8080"
+      # If you have CORS config:
+      # CORS_ALLOWED_ORIGINS: "http://localhost,http://<your-domain>"
+    depends_on:
+      - db
+    expose:
+      - "8080"
+
+  web:
+    build:
+      context: ../cvwo-web-forum
+      dockerfile: Dockerfile
+    container_name: cvwo-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    # Nginx will serve React + proxy /api to api:8080
 
 volumes:
   pgdata:

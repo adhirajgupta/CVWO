@@ -12,8 +12,8 @@ type Handler struct {
 	allowAllOrigin bool
 }
 
-func NewHandler(store *db.Store, frontendOrigin string) *Handler {
-	origins := parseOrigins(frontendOrigin)
+func NewHandler(store *db.Store, allowedOriginsRaw string) *Handler {
+	origins := parseOrigins(allowedOriginsRaw)
 	return &Handler{
 		store:          store,
 		allowedOrigins: origins.allowed,

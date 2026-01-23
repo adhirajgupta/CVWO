@@ -14,7 +14,11 @@ import (
 )
 
 func main() {
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("config error: %v", err)
+	}
+
 
 	initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	store, err := storage.Open(initCtx, cfg.DatabaseURL)
@@ -22,11 +26,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to initialize storage: %v", err)
 	}
+	log.Printf("listening on port %d", cfg.Port)
+	if cfg.UseDatabaseURL {
+		log.Println("database: using DATABASE_URL env var (password redacted)")
+	} else {
+		log.Printf("database: host=%s port=%s name=%s user=%s sslmode=%s", cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBUser, cfg.DBSSLMode)
+	}
 	defer func() {
 		if cerr := store.Close(); cerr != nil {
 			log.Printf("failed to close storage: %v", cerr)
 		}
 	}()
+
+	log.Printf("listening on %s", cfg.HTTPAddr())
 
 	srv := server.New(cfg, store)
 

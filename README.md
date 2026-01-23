@@ -33,8 +33,8 @@ docker compose up -d
 2) Configure environment  
 The provided `backend/.env` already matches the Docker defaults. Key vars:  
 - `PORT` (default 8080)  
-- Either `DATABASE_URL` or `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD`  
-- `FRONTEND_ORIGIN` (default `http://localhost:5173`)
+- Either `DATABASE_URL` or `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD/DB_SSLMODE`  
+- `CORS_ALLOWED_ORIGINS` (defaults to `http://localhost:5173,http://localhost:3000`)
 
 3) Apply schema and optional seed data (recommended for UI testing)  
 ```sh
@@ -47,8 +47,8 @@ psql -h localhost -U cvwo_assignment -d cvwo-app -f backend/seed.sql   # optiona
 4) Run the backend API  
 ```sh
 cd backend
-go run ./cmd/server
-# API will listen on http://localhost:8080/ (health check at /healthz)
+go run ./cmd/api
+# API will listen on http://localhost:8080/ (binds 0.0.0.0; health at /health)
 ```
 
 5) Run the frontend  
@@ -67,9 +67,9 @@ docker compose down    # or `down -v` to drop data
 
 Notes
 -----------------
-- Backend entrypoint: `backend/cmd/server/main.go`; basic routes include `/` and `/healthz`. CORS/frontend origin is read from `FRONTEND_ORIGIN`.
+- Backend entrypoint: `backend/cmd/api/main.go`; basic routes include `/` and `/health`. CORS origins are controlled via `CORS_ALLOWED_ORIGINS`.
 - Frontend entrypoint: `cvwo-web-forum/src/main.tsx`; API client base URL in `src/api/client.ts`.
-- If ports clash, adjust `PORT` and `FRONTEND_ORIGIN` in `backend/.env` and pass `VITE_API_BASE_URL` to the frontend.
+- If ports clash, adjust `PORT` and pass `VITE_API_BASE_URL` to the frontend.
 
 
 AI Usage Declaration
@@ -81,3 +81,37 @@ AI Usage Declaration
 - Schema design (non-AI): used Eraser.io to visualize the PostgreSQL schema. 
 - Debugging workflow: relied on logging to trace data flow and render counts; after debugging, used AI to strip logging and clean the codebase.
 
+How to Run Locally
+------------------
+```sh
+# from repo root
+cd backend
+# Option A: DATABASE_URL (preferred)
+export DATABASE_URL=postgres://cvwo_assignment:cvwo@localhost:5432/cvwo-app?sslmode=disable
+# Option B: individual vars
+# export DB_HOST=localhost
+# export DB_PORT=5432
+# export DB_NAME=cvwo-app
+# export DB_USER=cvwo_assignment
+# export DB_PASSWORD=cvwo
+export CORS_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
+go run ./cmd/api
+```
+
+How to Run on EC2 with Docker
+-----------------------------
+1) Start Postgres (Docker) on EC2 (adjust passwords as needed):
+```sh
+cd backend
+docker compose up -d db
+```
+2) Run the API container (example):
+```sh
+docker run --rm -p 8080:8080 \
+  -e PORT=8080 \
+  -e DATABASE_URL=postgres://cvwo_assignment:cvwo@db:5432/cvwo-app?sslmode=disable \
+  -e CORS_ALLOWED_ORIGINS=http://<EC2_PUBLIC_IP>:5173,http://localhost:5173 \
+  --network backend_default \  # use the compose network so host `db` resolves
+  your-backend-image:latest
+```
+3) Point the frontend (e.g., Vite dev) to `http://<EC2_PUBLIC_IP>:8080` via `VITE_API_BASE_URL`.

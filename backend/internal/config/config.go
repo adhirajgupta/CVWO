@@ -2,38 +2,67 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 )
 
 type Config struct {
-	Port           int
-	DatabaseURL    string
-	FrontendOrigin string
+	Port              int
+	DatabaseURL       string
+	UseDatabaseURL    bool
+	DBHost            string
+	DBPort            string
+	DBName            string
+	DBUser            string
+	DBSSLMode         string
+	AllowedOriginsRaw string
 }
 
-func Load() Config {
+func Load() (Config, error) {
 	port := parsePort()
 
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		host := getenvDefault("DB_HOST", "localhost")
-		dbPort := getenvDefault("DB_PORT", "5432")
-		name := getenvDefault("DB_NAME", "cvwo-app")
-		user := getenvDefault("DB_USER", "cvwo_assignment")
-		password := getenvDefault("DB_PASSWORD", "cvwo")
+	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	useDatabaseURL := dbURL != ""
 
-		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s", user, password, host, dbPort, name)
+	dbHost := strings.TrimSpace(os.Getenv("DB_HOST"))
+	dbPort := getenvDefault("DB_PORT", "5432")
+	dbName := strings.TrimSpace(os.Getenv("DB_NAME"))
+	dbUser := strings.TrimSpace(os.Getenv("DB_USER"))
+	dbPassword := strings.TrimSpace(os.Getenv("DB_PASSWORD"))
+	dbSSLMode := getenvDefault("DB_SSLMODE", "disable")
+
+	var finalURL string
+	if useDatabaseURL {
+		finalURL = dbURL
+	} else {
+		if dbHost == "" || dbName == "" || dbUser == "" || dbPassword == "" {
+			return Config{}, fmt.Errorf("DATABASE_URL is not set; DB_HOST, DB_NAME, DB_USER, and DB_PASSWORD are required")
+		}
+		escapedUser := url.QueryEscape(dbUser)
+		escapedPass := url.QueryEscape(dbPassword)
+		escapedHost := dbHost
+		escapedName := url.QueryEscape(dbName)
+		finalURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", escapedUser, escapedPass, escapedHost, dbPort, escapedName, dbSSLMode)
 	}
 
-	origin := getenvDefault("FRONTEND_ORIGIN", "http://localhost:5173")
+	allowedOrigins := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	if allowedOrigins == "" {
+		allowedOrigins = "http://localhost:5173,http://localhost:3000"
+	}
 
 	return Config{
-		Port:           port,
-		DatabaseURL:    dbURL,
-		FrontendOrigin: origin,
-	}
+		Port:              port,
+		DatabaseURL:       finalURL,
+		UseDatabaseURL:    useDatabaseURL,
+		DBHost:            dbHost,
+		DBPort:            dbPort,
+		DBName:            dbName,
+		DBUser:            dbUser,
+		DBSSLMode:         dbSSLMode,
+		AllowedOriginsRaw: allowedOrigins,
+	}, nil
 }
 
 func (c Config) HTTPAddr() string {
