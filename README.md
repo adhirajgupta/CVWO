@@ -65,7 +65,7 @@ cd backend
 docker compose down    # or `down -v` to drop data
 ```
 
-Notes for Graders
+Notes
 -----------------
 - Backend entrypoint: `backend/cmd/server/main.go`; basic routes include `/` and `/healthz`. CORS/frontend origin is read from `FRONTEND_ORIGIN`.
 - Frontend entrypoint: `cvwo-web-forum/src/main.tsx`; API client base URL in `src/api/client.ts`.
